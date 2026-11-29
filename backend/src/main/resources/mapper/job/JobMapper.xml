@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.jobinsight.module.job.mapper.JobMapper">
+
+  <sql id="jobWhere">
+    j.status = 1
+    <if test="q.keyword != null and q.keyword != ''">
+      AND (j.title LIKE CONCAT(#{q.keyword}, '%') OR j.company_name LIKE CONCAT('%', #{q.keyword}, '%'))
+    </if>
+    <if test="q.cityCode != null and q.cityCode != ''">AND j.city_code = #{q.cityCode}</if>
+    <if test="q.education != null and q.education != ''">AND j.education = #{q.education}</if>
+    <if test="q.experience != null and q.experience != ''">AND j.experience = #{q.experience}</if>
+    <if test="q.category != null and q.category != ''">AND j.job_category = #{q.category}</if>
+    <if test="q.salaryMin != null">AND j.salary_max &gt;= #{q.salaryMin}</if>
+    <if test="q.salaryMax != null">AND j.salary_min &lt;= #{q.salaryMax}</if>
+    <if test="q.skillId != null">
+      AND EXISTS (SELECT 1 FROM job_skill js WHERE js.job_id = j.id AND js.skill_id = #{q.skillId})
+    </if>
+  </sql>
+
+  <sql id="jobOrder">
+    <choose>
+      <when test="q.sort == 'salaryDesc'">ORDER BY j.salary_median DESC, j.id DESC</when>
+      <when test="q.sort == 'salaryAsc'">ORDER BY j.salary_median ASC, j.id DESC</when>
+      <otherwise>ORDER BY j.first_crawl_time DESC, j.id DESC</otherwise>
+    </choose>
+  </sql>
+
+  <select id="search" resultType="java.util.LinkedHashMap">
+    SELECT j.id AS id,
+           j.title AS title,
+           j.company_name AS companyName,
+           COALESCE(cd.short_name, cd.name, j.city_code) AS cityName,
+           j.district AS district,
+           j.salary_min AS salaryMin,
+           j.salary_max AS salaryMax,
+           j.salary_months AS salaryMonths,
+           j.salary_unknown AS salaryUnknown,
+           j.education AS education,
+           j.experience AS experience,
+           j.job_category AS jobCategory,
+           j.publish_date AS publishDate,
+           j.first_crawl_time AS firstCrawlTime
+    FROM job_info j
+    LEFT JOIN city_dict cd ON cd.code = j.city_code
+    WHERE <include refid="jobWhere"/>
+    <include refid="jobOrder"/>
+    LIMIT #{offset}, #{limit}
+  </select>
+
+  <select id="countSearch" resultType="long">
+    SELECT COUNT(*) FROM job_info j WHERE <include refid="jobWhere"/>
+  </select>
+
+  <select id="findById" resultType="java.util.LinkedHashMap">
+    SELECT j.id AS id,
+           j.title AS title,
+           j.company_name AS companyName,
+           j.company_size AS companySize,
+           j.industry AS industry,
+           COALESCE(cd.short_name, cd.name, j.city_code) AS cityName,
+           j.district AS district,
+           j.salary_min AS salaryMin,
+           j.salary_max AS salaryMax,
+           j.salary_median AS salaryMedian,
+           j.salary_months AS salaryMonths,
+           j.salary_unknown AS salaryUnknown,
+           j.education AS education,
+           j.experience AS experience,
+           j.job_category AS jobCategory,
+           j.description AS description,
+           j.publish_date AS publishDate,
+           j.first_crawl_time AS firstCrawlTime,
+           j.last_crawl_time AS lastCrawlTime
+    FROM job_info j
+    LEFT JOIN city_dict cd ON cd.code = j.city_code
+    WHERE j.id = #{id} AND j.status = 1
+  </select>
+
+  <select id="findSkillsByJobIds" resultType="java.util.LinkedHashMap">
+    SELECT js.job_id AS jobId, sd.name AS name
+    FROM job_skill js
+    JOIN skill_dict sd ON sd.id = js.skill_id
+    WHERE js.job_id IN
+    <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    ORDER BY js.weight DESC, sd.id
+  </select>
+
+  <select id="findSkillNames" resultType="java.lang.String">
+    SELECT sd.name
+    FROM job_skill js
+    JOIN skill_dict sd ON sd.id = js.skill_id
+    WHERE js.job_id = #{jobId}
+    ORDER BY js.weight DESC, sd.id
+  </select>
+
+  <update id="softDelete">
+    UPDATE job_info SET status = 0 WHERE id = #{id} AND status = 1
+  </update>
+
+  <update id="batchSoftDelete">
+    UPDATE job_info SET status = 0 WHERE status = 1 AND id IN
+    <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+  </update>
+
+  <select id="exportRows" resultType="java.util.LinkedHashMap">
+    SELECT j.id AS id,
+           j.title AS title,
+           j.company_name AS companyName,
+           COALESCE(cd.short_name, cd.name, j.city_code) AS cityName,
+           j.salary_min AS salaryMin,
+           j.salary_max AS salaryMax,
+           j.salary_unknown AS salaryUnknown,
+           j.education AS education,
+           j.experience AS experience,
+           j.job_category AS jobCategory,
+           j.publish_date AS publishDate,
+           j.first_crawl_time AS firstCrawlTime
+    FROM job_info j
+    LEFT JOIN city_dict cd ON cd.code = j.city_code
+    WHERE <include refid="jobWhere"/>
+    <include refid="jobOrder"/>
+    LIMIT #{limit}
+  </select>
+
+  <delete id="deleteFavorite">
+    DELETE FROM user_favorite WHERE user_id = #{userId} AND job_id = #{jobId}
+  </delete>
+
+  <insert id="insertFavorite">
+    INSERT IGNORE INTO user_favorite (user_id, job_id) VALUES (#{userId}, #{jobId})
+  </insert>
+
+  <select id="listFavorites" resultType="java.util.LinkedHashMap">
+    SELECT j.id AS id, j.title AS title, j.company_name AS companyName,
+           COALESCE(cd.short_name, cd.name, j.city_code) AS cityName,
+           j.salary_min AS salaryMin, j.salary_max AS salaryMax,
+           j.salary_months AS salaryMonths, j.salary_unknown AS salaryUnknown,
+           j.education AS education, j.experience AS experience,
+           j.job_category AS jobCategory, j.first_crawl_time AS firstCrawlTime
+    FROM user_favorite f
+    JOIN job_info j ON j.id = f.job_id AND j.status = 1
+    LEFT JOIN city_dict cd ON cd.code = j.city_code
+    WHERE f.user_id = #{userId}
+    ORDER BY f.created_at DESC
+    LIMIT #{offset}, #{limit}
+  </select>
+
+  <select id="countFavorites" resultType="long">
+    SELECT COUNT(*) FROM user_favorite f
+    JOIN job_info j ON j.id = f.job_id AND j.status = 1
+    WHERE f.user_id = #{userId}
+  </select>
+
+</mapper>

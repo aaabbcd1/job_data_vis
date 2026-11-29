@@ -1,0 +1,21 @@
+# 数据源定义
+# 新增数据源只允许改：本文件 + 解析器实现 + crawl_config 行 + 解析器测试
+sources:
+  offline_sample:
+    name: 离线样本数据源
+    enabled: true
+    parser: offline_sample
+    base_url: ""
+    max_page: 3
+    # 离线样本用于断网演示与集成测试，不发起网络请求
+    offline: true
+
+  generic_list:
+    name: 通用列表页
+    enabled: true
+    parser: generic_list
+    base_url: "https://example.com/jobs"
+    list_path: "/list"
+    page_param: page
+    max_page: 5
+    offline: false

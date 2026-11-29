@@ -1,0 +1,100 @@
+server:
+  port: 8080
+  tomcat:
+    threads:
+      max: 200
+      min-spare: 50
+    accept-count: 100
+
+spring:
+  application:
+    name: jobinsight
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:jobinsight}?useUnicode=true&characterEncoding=utf8&rewriteBatchedStatements=true&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+    username: ${MYSQL_USER:jobinsight}
+    password: ${MYSQL_PASSWORD:jobinsight}
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 3000
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      database: ${REDIS_DB:0}
+      timeout: 2000
+      lettuce:
+        pool:
+          max-active: 16
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: Asia/Shanghai
+    default-property-inclusion: always
+  servlet:
+    multipart:
+      max-file-size: 5MB
+
+mybatis-plus:
+  mapper-locations: classpath*:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    default-fetch-size: 100
+  global-config:
+    banner: false
+
+jobinsight:
+  jwt:
+    # 生产环境必须通过环境变量覆盖；至少 32 字节
+    secret: ${JWT_SECRET:jobinsight-dev-secret-key-please-change-in-production-2026}
+    access-ttl-seconds: 7200
+    refresh-ttl-seconds: 604800
+  login:
+    max-fail-count: 5
+    lock-minutes: 10
+  init:
+    # 首次启动创建的演示账号密码，生产环境必须通过环境变量覆盖
+    admin-password: ${ADMIN_INIT_PASSWORD:Abc12345}
+    demo-password: ${DEMO_INIT_PASSWORD:Abc12345}
+  cache:
+    enabled: ${CACHE_ENABLED:true}
+    overview-ttl: 600
+    salary-ttl: 1800
+    city-ttl: 1800
+    skill-ttl: 1800
+    edu-ttl: 3600
+    category-ttl: 1800
+    trend-ttl: 1800
+    factor-ttl: 3600
+  preagg:
+    cron: ${PREAGG_CRON:0 0 3 * * *}
+    backfill-days: ${PREAGG_BACKFILL_DAYS:30}
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+  export:
+    max-rows: ${EXPORT_MAX_ROWS:50000}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+knife4j:
+  enable: true
+  setting:
+    language: zh_cn
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    com.jobinsight: ${LOG_LEVEL:info}
+    org.springframework.security: warn
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} %-5level [%X{traceId}] %logger{36} - %msg%n"

@@ -1,0 +1,115 @@
+name: jobinsight
+
+services:
+  mysql:
+    image: mysql:8.0
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+08:00
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root123456}
+      MYSQL_DATABASE: jobinsight
+      MYSQL_USER: ${MYSQL_USER:-jobinsight}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-jobinsight}
+      TZ: Asia/Shanghai
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    # 构建上下文相对本文件解析：deploy/ 的上一级才是仓库根目录
+    build:
+      context: ../backend
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: jobinsight
+      MYSQL_USER: ${MYSQL_USER:-jobinsight}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-jobinsight}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: ${JWT_SECRET:-jobinsight-dev-secret-key-please-change-in-production-2026}
+      ADMIN_INIT_PASSWORD: ${ADMIN_INIT_PASSWORD:-Abc12345}
+      DEMO_INIT_PASSWORD: ${DEMO_INIT_PASSWORD:-Abc12345}
+      CACHE_ENABLED: ${CACHE_ENABLED:-true}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      EXPORT_MAX_ROWS: ${EXPORT_MAX_ROWS:-50000}
+      PREAGG_BACKFILL_DAYS: ${PREAGG_BACKFILL_DAYS:-30}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: Asia/Shanghai
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    restart: unless-stopped
+
+  crawler:
+    build:
+      context: ../crawler
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: jobinsight
+      MYSQL_USER: ${MYSQL_USER:-jobinsight}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-jobinsight}
+      REDIS_URL: redis://redis:6379/0
+      CRAWL_MIN_INTERVAL: ${CRAWL_MIN_INTERVAL:-1.5}
+      CRAWL_MAX_INTERVAL: ${CRAWL_MAX_INTERVAL:-3.5}
+      CRAWL_MAX_PAGES: ${CRAWL_MAX_PAGES:-5}
+      CRAWL_HEARTBEAT_SECONDS: ${CRAWL_HEARTBEAT_SECONDS:-30}
+      CRAWL_TASK_TIMEOUT_SECONDS: ${CRAWL_TASK_TIMEOUT_SECONDS:-5400}
+      CRAWL_PENDING_SCAN_SECONDS: ${CRAWL_PENDING_SCAN_SECONDS:-30}
+      CRAWL_RAW_KEEP_DAYS: ${CRAWL_RAW_KEEP_DAYS:-7}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: Asia/Shanghai
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      # 前端镜像需要同时访问 frontend/ 与 deploy/nginx/，故上下文取仓库根目录
+      context: ..
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "${WEB_PORT:-80}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+  redis-data:

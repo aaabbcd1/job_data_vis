@@ -1,0 +1,15 @@
+.git
+.gitignore
+.idea
+.vscode
+**/node_modules
+**/dist
+**/target
+**/__pycache__
+**/*.pyc
+**/*.class
+**/.env
+**/logs
+**/*.md
+docs
+deploy/mysql

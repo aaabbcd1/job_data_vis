@@ -1,0 +1,418 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.jobinsight.module.stats.mapper.StatsMapper">
+
+  <!-- 所有统计接口共用的筛选条件；薪资为「区间重叠」而非「完全包含」 -->
+  <sql id="filterWhere">
+    j.status = 1
+    <if test="f.startDate != null">
+      AND j.first_crawl_time &gt;= #{f.startDate}
+    </if>
+    <if test="f.endDate != null">
+      AND j.first_crawl_time &lt; DATE_ADD(#{f.endDate}, INTERVAL 1 DAY)
+    </if>
+    <if test="f.cityCodes != null and f.cityCodes.size() > 0">
+      AND j.city_code IN
+      <foreach collection="f.cityCodes" item="city" open="(" separator="," close=")">
+        #{city}
+      </foreach>
+    </if>
+    <if test="f.education != null">AND j.education = #{f.education}</if>
+    <if test="f.experience != null">AND j.experience = #{f.experience}</if>
+    <if test="f.salaryMin != null">AND j.salary_max &gt;= #{f.salaryMin}</if>
+    <if test="f.salaryMax != null">AND j.salary_min &lt;= #{f.salaryMax}</if>
+    <if test="f.keyword != null">
+      AND (j.title LIKE CONCAT(#{f.keyword}, '%') OR j.company_name LIKE CONCAT('%', #{f.keyword}, '%'))
+    </if>
+    <if test="f.skillId != null">
+      AND EXISTS (SELECT 1 FROM job_skill js WHERE js.job_id = j.id AND js.skill_id = #{f.skillId})
+    </if>
+    <if test="f.jobCategory != null">AND j.job_category = #{f.jobCategory}</if>
+  </sql>
+
+  <select id="countJobs" resultType="long">
+    SELECT COUNT(*) FROM job_info j WHERE <include refid="filterWhere"/>
+  </select>
+
+  <select id="countNewToday" resultType="long">
+    SELECT COUNT(*) FROM job_info j
+    WHERE j.status = 1 AND DATE(j.first_crawl_time) = CURDATE()
+    <if test="f.cityCodes != null and f.cityCodes.size() > 0">
+      AND j.city_code IN
+      <foreach collection="f.cityCodes" item="city" open="(" separator="," close=")">
+        #{city}
+      </foreach>
+    </if>
+    <if test="f.education != null">AND j.education = #{f.education}</if>
+    <if test="f.experience != null">AND j.experience = #{f.experience}</if>
+    <if test="f.salaryMin != null">AND j.salary_max &gt;= #{f.salaryMin}</if>
+    <if test="f.salaryMax != null">AND j.salary_min &lt;= #{f.salaryMax}</if>
+    <if test="f.keyword != null">
+      AND (j.title LIKE CONCAT(#{f.keyword}, '%') OR j.company_name LIKE CONCAT('%', #{f.keyword}, '%'))
+    </if>
+    <if test="f.skillId != null">
+      AND EXISTS (SELECT 1 FROM job_skill js WHERE js.job_id = j.id AND js.skill_id = #{f.skillId})
+    </if>
+    <if test="f.jobCategory != null">AND j.job_category = #{f.jobCategory}</if>
+  </select>
+
+  <select id="salaryMedian" resultType="java.lang.Integer">
+    WITH t AS (
+      SELECT j.salary_median,
+             ROW_NUMBER() OVER (ORDER BY j.salary_median) AS rn,
+             COUNT(*) OVER () AS cnt
+      FROM job_info j
+      WHERE <include refid="filterWhere"/>
+        AND j.salary_unknown = 0 AND j.salary_median IS NOT NULL
+    )
+    SELECT ROUND(AVG(salary_median)) FROM t
+    WHERE rn IN (FLOOR((cnt + 1) / 2), CEIL((cnt + 1) / 2))
+  </select>
+
+  <select id="countCities" resultType="long">
+    SELECT COUNT(DISTINCT j.city_code) FROM job_info j
+    WHERE <include refid="filterWhere"/> AND j.city_code IS NOT NULL
+  </select>
+
+  <select id="countCompanies" resultType="long">
+    SELECT COUNT(DISTINCT j.company_name) FROM job_info j
+    WHERE <include refid="filterWhere"/>
+  </select>
+
+  <select id="topSkill" resultType="java.util.LinkedHashMap">
+    SELECT sd.id AS skillId, sd.name AS name, COUNT(DISTINCT js.job_id) AS cnt
+    FROM job_skill js
+    JOIN job_info j ON j.id = js.job_id
+    JOIN skill_dict sd ON sd.id = js.skill_id
+    WHERE <include refid="filterWhere"/>
+    GROUP BY sd.id, sd.name
+    ORDER BY cnt DESC, sd.id
+    LIMIT 1
+  </select>
+
+  <select id="salaryBuckets" resultType="java.util.LinkedHashMap">
+    WITH base AS (
+      SELECT j.salary_median,
+             CASE
+               WHEN j.salary_median &lt; 5000 THEN 'B1'
+               WHEN j.salary_median &lt; 8000 THEN 'B2'
+               WHEN j.salary_median &lt; 12000 THEN 'B3'
+               WHEN j.salary_median &lt; 20000 THEN 'B4'
+               WHEN j.salary_median &lt; 30000 THEN 'B5'
+               WHEN j.salary_median &lt; 50000 THEN 'B6'
+               ELSE 'B7'
+             END AS bucket
+      FROM job_info j
+      WHERE <include refid="filterWhere"/>
+        AND j.salary_unknown = 0 AND j.salary_median IS NOT NULL
+    ), ranked AS (
+      SELECT bucket, salary_median,
+             ROW_NUMBER() OVER (PARTITION BY bucket ORDER BY salary_median) AS rn,
+             COUNT(*) OVER (PARTITION BY bucket) AS cnt
+      FROM base
+    )
+    SELECT bucket, MAX(cnt) AS cnt, ROUND(AVG(salary_median)) AS median
+    FROM ranked
+    WHERE rn IN (FLOOR((cnt + 1) / 2), CEIL((cnt + 1) / 2))
+    GROUP BY bucket
+  </select>
+
+  <select id="countSalaryUnknown" resultType="long">
+    SELECT COUNT(*) FROM job_info j
+    WHERE <include refid="filterWhere"/> AND j.salary_unknown = 1
+  </select>
+
+  <select id="cityStats" resultType="java.util.LinkedHashMap">
+    SELECT j.city_code AS cityCode,
+           COALESCE(cd.short_name, cd.name, j.city_code) AS cityName,
+           COUNT(*) AS cnt
+    FROM job_info j
+    LEFT JOIN city_dict cd ON cd.code = j.city_code
+    WHERE <include refid="filterWhere"/> AND j.city_code IS NOT NULL
+    GROUP BY j.city_code, cd.short_name, cd.name
+    ORDER BY cnt DESC, j.city_code
+    LIMIT #{limit}
+  </select>
+
+  <select id="cityMedians" resultType="java.util.LinkedHashMap">
+    WITH t AS (
+      SELECT j.city_code,
+             j.salary_median,
+             ROW_NUMBER() OVER (PARTITION BY j.city_code ORDER BY j.salary_median) AS rn,
+             COUNT(*) OVER (PARTITION BY j.city_code) AS cnt
+      FROM job_info j
+      WHERE <include refid="filterWhere"/>
+        AND j.city_code IS NOT NULL AND j.salary_unknown = 0 AND j.salary_median IS NOT NULL
+    )
+    SELECT city_code AS cityCode, ROUND(AVG(salary_median)) AS salaryMedian
+    FROM t
+    WHERE rn IN (FLOOR((cnt + 1) / 2), CEIL((cnt + 1) / 2))
+    GROUP BY city_code
+  </select>
+
+  <select id="categoryStats" resultType="java.util.LinkedHashMap">
+    SELECT COALESCE(j.job_category, '其他') AS category, COUNT(*) AS cnt
+    FROM job_info j
+    WHERE <include refid="filterWhere"/>
+    GROUP BY COALESCE(j.job_category, '其他')
+    ORDER BY cnt DESC
+  </select>
+
+  <select id="categoryMedians" resultType="java.util.LinkedHashMap">
+    WITH t AS (
+      SELECT COALESCE(j.job_category, '其他') AS category,
+             j.salary_median,
+             ROW_NUMBER() OVER (PARTITION BY COALESCE(j.job_category, '其他')
+                                ORDER BY j.salary_median) AS rn,
+             COUNT(*) OVER (PARTITION BY COALESCE(j.job_category, '其他')) AS cnt
+      FROM job_info j
+      WHERE <include refid="filterWhere"/>
+        AND j.salary_unknown = 0 AND j.salary_median IS NOT NULL
+    )
+    SELECT category, ROUND(AVG(salary_median)) AS salaryMedian
+    FROM t
+    WHERE rn IN (FLOOR((cnt + 1) / 2), CEIL((cnt + 1) / 2))
+    GROUP BY category
+  </select>
+
+  <select id="skillStats" resultType="java.util.LinkedHashMap">
+    SELECT sd.id AS skillId, sd.name AS name, sd.category AS category,
+           COUNT(DISTINCT js.job_id) AS cnt
+    FROM job_skill js
+    JOIN job_info j ON j.id = js.job_id
+    JOIN skill_dict sd ON sd.id = js.skill_id
+    WHERE <include refid="filterWhere"/>
+    GROUP BY sd.id, sd.name, sd.category
+    ORDER BY cnt DESC, sd.id
+    LIMIT #{limit}
+  </select>
+
+  <select id="skillMedians" resultType="java.util.LinkedHashMap">
+    WITH t AS (
+      SELECT js.skill_id, j.salary_median,
+             ROW_NUMBER() OVER (PARTITION BY js.skill_id ORDER BY j.salary_median) AS rn,
+             COUNT(*) OVER (PARTITION BY js.skill_id) AS cnt
+      FROM job_skill js
+      JOIN job_info j ON j.id = js.job_id
+      WHERE <include refid="filterWhere"/>
+        AND js.skill_id IN
+        <foreach collection="skillIds" item="sid" open="(" separator="," close=")">#{sid}</foreach>
+        AND j.salary_unknown = 0 AND j.salary_median IS NOT NULL
+    )
+    SELECT skill_id AS skillId, ROUND(AVG(salary_median)) AS salaryMedian
+    FROM t
+    WHERE rn IN (FLOOR((cnt + 1) / 2), CEIL((cnt + 1) / 2))
+    GROUP BY skill_id
+  </select>
+
+  <select id="educationStats" resultType="java.util.LinkedHashMap">
+    SELECT COALESCE(j.education, '未知') AS name, COUNT(*) AS cnt
+    FROM job_info j
+    WHERE <include refid="filterWhere"/>
+    GROUP BY COALESCE(j.education, '未知')
+    ORDER BY cnt DESC
+  </select>
+
+  <select id="experienceStats" resultType="java.util.LinkedHashMap">
+    SELECT COALESCE(j.experience, '未知') AS name, COUNT(*) AS cnt
+    FROM job_info j
+    WHERE <include refid="filterWhere"/>
+    GROUP BY COALESCE(j.experience, '未知')
+    ORDER BY cnt DESC
+  </select>
+
+  <select id="trendCounts" resultType="java.util.LinkedHashMap">
+    SELECT DATE(j.first_crawl_time) AS statDate, COUNT(*) AS cnt
+    FROM job_info j
+    WHERE <include refid="filterWhere"/>
+    GROUP BY DATE(j.first_crawl_time)
+    ORDER BY statDate
+  </select>
+
+  <select id="trendMedians" resultType="java.util.LinkedHashMap">
+    WITH t AS (
+      SELECT DATE(j.first_crawl_time) AS statDate, j.salary_median,
+             ROW_NUMBER() OVER (PARTITION BY DATE(j.first_crawl_time)
+                                ORDER BY j.salary_median) AS rn,
+             COUNT(*) OVER (PARTITION BY DATE(j.first_crawl_time)) AS cnt
+      FROM job_info j
+      WHERE <include refid="filterWhere"/>
+        AND j.salary_unknown = 0 AND j.salary_median IS NOT NULL
+    )
+    SELECT statDate, ROUND(AVG(salary_median)) AS salaryMedian
+    FROM t
+    WHERE rn IN (FLOOR((cnt + 1) / 2), CEIL((cnt + 1) / 2))
+    GROUP BY statDate
+    ORDER BY statDate
+  </select>
+
+  <select id="factorStats" resultType="java.util.LinkedHashMap">
+    WITH base AS (
+      SELECT
+        <choose>
+          <when test="dimension == 'education'">COALESCE(j.education, '未知')</when>
+          <otherwise>COALESCE(j.experience, '未知')</otherwise>
+        </choose> AS name,
+        j.salary_median
+      FROM job_info j
+      WHERE <include refid="filterWhere"/>
+    ), agg AS (
+      SELECT name, COUNT(*) AS cnt FROM base GROUP BY name
+    ), ranked AS (
+      SELECT name, salary_median,
+             ROW_NUMBER() OVER (PARTITION BY name ORDER BY salary_median) AS rn,
+             COUNT(*) OVER (PARTITION BY name) AS cnt
+      FROM base WHERE salary_median IS NOT NULL
+    ), med AS (
+      SELECT name, ROUND(AVG(salary_median)) AS salaryMedian
+      FROM ranked
+      WHERE rn IN (FLOOR((cnt + 1) / 2), CEIL((cnt + 1) / 2))
+      GROUP BY name
+    )
+    SELECT a.name AS name, a.cnt AS cnt, m.salaryMedian AS salaryMedian
+    FROM agg a LEFT JOIN med m ON m.name = a.name
+    ORDER BY a.cnt DESC
+  </select>
+
+  <select id="lastSuccessEndTime" resultType="java.time.LocalDateTime">
+    SELECT MAX(end_time) FROM crawl_task WHERE status = 'SUCCESS'
+  </select>
+
+  <select id="maxAggregateDate" resultType="java.time.LocalDate">
+    SELECT MAX(stat_date) FROM daily_stat
+  </select>
+
+  <select id="minAggregateDate" resultType="java.time.LocalDate">
+    SELECT MIN(stat_date) FROM daily_stat
+  </select>
+
+  <!-- 预聚合查询路径（仅日期+城市+类别筛选可用） -->
+  <select id="aggregateTotal" resultType="java.lang.Long">
+    SELECT COALESCE(SUM(d.job_cnt), 0) FROM daily_stat d
+    WHERE d.stat_date BETWEEN #{f.startDate} AND #{f.endDate}
+    <if test="f.cityCodes != null and f.cityCodes.size() > 0">
+      AND d.city_code IN
+      <foreach collection="f.cityCodes" item="city" open="(" separator="," close=")">#{city}</foreach>
+    </if>
+    <if test="f.jobCategory != null">AND d.job_category = #{f.jobCategory}</if>
+  </select>
+
+  <select id="aggregateCityStats" resultType="java.util.LinkedHashMap">
+    SELECT d.city_code AS cityCode,
+           COALESCE(cd.short_name, cd.name, d.city_code) AS cityName,
+           SUM(d.job_cnt) AS cnt,
+           ROUND(SUM(COALESCE(d.salary_median, 0) * d.job_cnt)
+                 / NULLIF(SUM(CASE WHEN d.salary_median IS NOT NULL THEN d.job_cnt ELSE 0 END), 0))
+             AS salaryMedian
+    FROM daily_stat d
+    LEFT JOIN city_dict cd ON cd.code = d.city_code
+    WHERE d.stat_date BETWEEN #{f.startDate} AND #{f.endDate}
+      AND d.city_code &lt;&gt; '000000'
+    <if test="f.cityCodes != null and f.cityCodes.size() > 0">
+      AND d.city_code IN
+      <foreach collection="f.cityCodes" item="city" open="(" separator="," close=")">#{city}</foreach>
+    </if>
+    <if test="f.jobCategory != null">AND d.job_category = #{f.jobCategory}</if>
+    GROUP BY d.city_code, cd.short_name, cd.name
+    ORDER BY cnt DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="aggregateCategoryStats" resultType="java.util.LinkedHashMap">
+    SELECT d.job_category AS category,
+           SUM(d.job_cnt) AS cnt,
+           ROUND(SUM(COALESCE(d.salary_median, 0) * d.job_cnt)
+                 / NULLIF(SUM(CASE WHEN d.salary_median IS NOT NULL THEN d.job_cnt ELSE 0 END), 0))
+             AS salaryMedian
+    FROM daily_stat d
+    WHERE d.stat_date BETWEEN #{f.startDate} AND #{f.endDate}
+    <if test="f.cityCodes != null and f.cityCodes.size() > 0">
+      AND d.city_code IN
+      <foreach collection="f.cityCodes" item="city" open="(" separator="," close=")">#{city}</foreach>
+    </if>
+    GROUP BY d.job_category
+    ORDER BY cnt DESC
+  </select>
+
+  <select id="aggregateTrendCounts" resultType="java.util.LinkedHashMap">
+    SELECT d.stat_date AS statDate, SUM(d.job_cnt) AS cnt
+    FROM daily_stat d
+    WHERE d.stat_date BETWEEN #{f.startDate} AND #{f.endDate}
+    <if test="f.cityCodes != null and f.cityCodes.size() > 0">
+      AND d.city_code IN
+      <foreach collection="f.cityCodes" item="city" open="(" separator="," close=")">#{city}</foreach>
+    </if>
+    <if test="f.jobCategory != null">AND d.job_category = #{f.jobCategory}</if>
+    GROUP BY d.stat_date
+    ORDER BY d.stat_date
+  </select>
+
+  <select id="aggregateTrendMedians" resultType="java.util.LinkedHashMap">
+    SELECT d.stat_date AS statDate,
+           ROUND(SUM(COALESCE(d.salary_median, 0) * d.job_cnt)
+                 / NULLIF(SUM(CASE WHEN d.salary_median IS NOT NULL THEN d.job_cnt ELSE 0 END), 0))
+             AS salaryMedian
+    FROM daily_stat d
+    WHERE d.stat_date BETWEEN #{f.startDate} AND #{f.endDate}
+    <if test="f.cityCodes != null and f.cityCodes.size() > 0">
+      AND d.city_code IN
+      <foreach collection="f.cityCodes" item="city" open="(" separator="," close=")">#{city}</foreach>
+    </if>
+    <if test="f.jobCategory != null">AND d.job_category = #{f.jobCategory}</if>
+    GROUP BY d.stat_date
+    ORDER BY d.stat_date
+  </select>
+
+  <!-- 预聚合任务 -->
+  <delete id="deleteDailyStat">
+    DELETE FROM daily_stat WHERE stat_date = #{date}
+  </delete>
+
+  <select id="selectDailyAggregate" resultType="java.util.LinkedHashMap">
+    WITH base AS (
+      SELECT COALESCE(city_code, '000000') AS city_code,
+             COALESCE(job_category, '其他') AS job_category,
+             salary_median
+      FROM job_info
+      WHERE status = 1
+        AND first_crawl_time &gt;= #{date}
+        AND first_crawl_time &lt; DATE_ADD(#{date}, INTERVAL 1 DAY)
+    ), agg AS (
+      SELECT city_code, job_category, COUNT(*) AS job_cnt
+      FROM base GROUP BY city_code, job_category
+    ), ranked AS (
+      SELECT city_code, job_category, salary_median,
+             ROW_NUMBER() OVER (PARTITION BY city_code, job_category
+                                ORDER BY salary_median) AS rn,
+             COUNT(*) OVER (PARTITION BY city_code, job_category) AS cnt
+      FROM base WHERE salary_median IS NOT NULL
+    ), pct AS (
+      SELECT city_code, job_category,
+             ROUND(AVG(CASE WHEN rn IN (FLOOR(1 + (cnt - 1) * 0.5), CEIL(1 + (cnt - 1) * 0.5))
+                            THEN salary_median END)) AS p50,
+             ROUND(AVG(CASE WHEN rn IN (FLOOR(1 + (cnt - 1) * 0.25), CEIL(1 + (cnt - 1) * 0.25))
+                            THEN salary_median END)) AS p25,
+             ROUND(AVG(CASE WHEN rn IN (FLOOR(1 + (cnt - 1) * 0.75), CEIL(1 + (cnt - 1) * 0.75))
+                            THEN salary_median END)) AS p75
+      FROM ranked GROUP BY city_code, job_category
+    )
+    SELECT a.city_code AS cityCode, a.job_category AS jobCategory,
+           a.job_cnt AS jobCnt, a.job_cnt AS newCnt,
+           p.p50 AS salaryMedian, p.p25 AS salaryP25, p.p75 AS salaryP75
+    FROM agg a
+    LEFT JOIN pct p ON p.city_code = a.city_code AND p.job_category = a.job_category
+  </select>
+
+  <insert id="batchInsertDailyStat">
+    INSERT INTO daily_stat (stat_date, city_code, job_category, job_cnt, new_cnt,
+                            salary_median, salary_p25, salary_p75)
+    VALUES
+    <foreach collection="rows" item="r" separator=",">
+      (#{r.statDate}, #{r.cityCode}, #{r.jobCategory}, #{r.jobCnt}, #{r.newCnt},
+       #{r.salaryMedian}, #{r.salaryP25}, #{r.salaryP75})
+    </foreach>
+  </insert>
+
+</mapper>
+

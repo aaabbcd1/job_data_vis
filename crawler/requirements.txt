@@ -1,0 +1,6 @@
+requests==2.32.3
+PyMySQL==1.1.1
+# MySQL 8 默认 caching_sha2_password 认证需要，缺失时连接报 "'cryptography' package is required"
+cryptography==43.0.1
+redis==5.0.8
+PyYAML==6.0.2
